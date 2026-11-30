@@ -3,6 +3,11 @@ name: Update Scribe Data and Deploy to Toolforge
 on:
   # Manual dispatch.
   workflow_dispatch:
+    inputs:
+      allow_data_drop:
+        description: "Continue the update even if the data checks fail (missing contract forms or a large drop in data)"
+        type: boolean
+        default: false
 
   # Monthly scheduled dispatch.
   schedule:
@@ -33,6 +38,9 @@ jobs:
     if: needs.check-repository.outputs.is_remote_main == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180 # 3 hours timeout for large data processing
+    permissions:
+      contents: read
+      actions: read # to download the data log files of the previous update
 
     steps:
       - name: Checkout repository
@@ -62,8 +70,30 @@ jobs:
       - name: Make script executable
         run: chmod +x ./update_data.sh
 
+      # The log files are uploaded after each deployment, so the newest one is from the last deployed update.
+      - name: Download the data log files of the previous update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=scribe-data-log-files&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+
+          if [ -z "$RUN_ID" ]; then
+            echo "::warning::No data log files from a previous update were found, so the data drop check will be skipped."
+            exit 0
+          fi
+
+          if gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name scribe-data-log-files --dir ./data_logs/previous; then
+            echo "✅ Downloaded the data log files from run $RUN_ID: $(ls ./data_logs/previous | tr '\n' ' ')"
+          else
+            echo "::warning::The data log files from run $RUN_ID couldn't be downloaded, so the data drop check will be skipped."
+          fi
+
       - name: Run update script (skips migration)
         id: run_script
+        env:
+          # Inputs are empty for scheduled runs, so the data checks always stop those if they fail.
+          ALLOW_DATA_DROP: ${{ inputs.allow_data_drop }}
         run: ./update_data.sh true
 
       - name: Create deployment package
@@ -218,10 +248,46 @@ jobs:
 
           DEPLOY_SCRIPT_EOF
 
+      # The log files are only uploaded after a deployment so that the next update is compared with the deployed data.
+      - name: Upload the data log files for the next update
+        uses: actions/upload-artifact@v7
+        with:
+          name: scribe-data-log-files
+          path: ./data_logs/latest/
+          retention-days: 90 # the update runs monthly, so this keeps the log files of a few updates
+          if-no-files-found: error
+
       - name: Send Matrix Success Notification
         if: success()
+        env:
+          DATA_DROP_FAIL_UNDER: ${{ steps.run_script.outputs.DATA_DROP_FAIL_UNDER }}
+          DATA_DROP_CHECKED: ${{ steps.run_script.outputs.DATA_DROP_CHECKED }}
+          DATA_CHECK_FAILURES: ${{ steps.run_script.outputs.DATA_CHECK_FAILURES }}
+          DATA_CHECK_DETAILS: ${{ steps.run_script.outputs.DATA_CHECK_DETAILS }}
+          DATA_FIELD_DROPS: ${{ steps.run_script.outputs.DATA_FIELD_DROPS }}
         run: |
           echo "🎉 Scribe-Data update completed. Sending report to Matrix..."
+
+          # Show text in a <pre> block so that its line breaks are kept.
+          html_pre() {
+            printf '<pre>%s</pre>' "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+          }
+
+          # Data checks from update_data.sh.
+          if [ -z "$DATA_CHECK_FAILURES" ]; then
+            DATA_CHECKS_HTML="<li><strong>Data Checks:</strong> Passed ✅"
+          else
+            DATA_CHECKS_HTML="<li><strong>Data Checks:</strong> Failed ($DATA_CHECK_FAILURES), but the update was allowed by $GITHUB_ACTOR ⚠️$(html_pre "$DATA_CHECK_DETAILS")"
+          fi
+          if [ "$DATA_DROP_CHECKED" != "true" ]; then
+            DATA_CHECKS_HTML+=" (there was no log file from a previous update, so the data drop check was skipped)"
+          fi
+          DATA_CHECKS_HTML+="</li>"
+          if [ -n "$DATA_FIELD_DROPS" ]; then
+            DATA_CHECKS_HTML+="<li><strong>Fields with less than ${DATA_DROP_FAIL_UNDER}% of the previous update's total (didn't stop the update):</strong>$(html_pre "$DATA_FIELD_DROPS")</li>"
+          fi
+          # Escape the HTML for the JSON payload below.
+          DATA_CHECKS_HTML=$(printf '%s' "$DATA_CHECKS_HTML" | jq -Rs . | sed 's/^"//; s/"$//')
 
           LANG_COUNT="${{ steps.run_script.outputs.LANG_COUNT }}"
           LANG_LIST="${{ steps.run_script.outputs.LANG_LIST }}"
@@ -257,7 +323,7 @@ jobs:
             "msgtype": "m.text",
             "format": "org.matrix.custom.html",
             "body": "$TITLE - Data updated on Toolforge",
-            "formatted_body": "<h4>$TITLE</h4><p>Data fetched with Scribe-Data has been updated on Toolforge and migrated to MariaDB 🩵</p><ul><li><strong>Triggered:</strong> $TRIGGERED_BY</li><li><strong>Duration:</strong> $DURATION_FMT</li><li><strong>Languages processed:</strong> $LANG_COUNT ($LANG_LIST_FORMATTED)</li><li><strong>Data types processed:</strong> $TYPES_COUNT ($TYPES_LIST_FORMATTED)</li><li><strong>Data Generation:</strong> Completed ✅</li><li><strong>SQLite Conversion:</strong> Completed ✅</li><li><strong>Files Copied:</strong> $SQLITE_COUNT files on the server are now available for download ⬇️</li></ul><p><a href='$RUN_URL'>View Full Log</a></p>"
+            "formatted_body": "<h4>$TITLE</h4><p>Data fetched with Scribe-Data has been updated on Toolforge and migrated to MariaDB 🩵</p><ul><li><strong>Triggered:</strong> $TRIGGERED_BY</li><li><strong>Duration:</strong> $DURATION_FMT</li><li><strong>Languages processed:</strong> $LANG_COUNT ($LANG_LIST_FORMATTED)</li><li><strong>Data types processed:</strong> $TYPES_COUNT ($TYPES_LIST_FORMATTED)</li><li><strong>Data Generation:</strong> Completed ✅</li>$DATA_CHECKS_HTML<li><strong>SQLite Conversion:</strong> Completed ✅</li><li><strong>Files Copied:</strong> $SQLITE_COUNT files on the server are now available for download ⬇️</li></ul><p><a href='$RUN_URL'>View Full Log</a></p>"
           }
           EOF
           )
@@ -275,21 +341,44 @@ jobs:
 
       - name: Notify on failure
         if: failure()
+        env:
+          RUN_SCRIPT_OUTCOME: ${{ steps.run_script.outcome }}
+          DATA_DROP_FAIL_UNDER: ${{ steps.run_script.outputs.DATA_DROP_FAIL_UNDER }}
+          DATA_CHECK_FAILURES: ${{ steps.run_script.outputs.DATA_CHECK_FAILURES }}
+          DATA_CHECK_DETAILS: ${{ steps.run_script.outputs.DATA_CHECK_DETAILS }}
+          DATA_FIELD_DROPS: ${{ steps.run_script.outputs.DATA_FIELD_DROPS }}
         run: |
-          echo "❌ Deployment failed. Check the logs above for details."
-          TITLE="❌ Toolforge Server Update Failed"
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+          # Show text in a <pre> block so that its line breaks are kept.
+          html_pre() {
+            printf '<pre>%s</pre>' "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+          }
+
+          if [ "$RUN_SCRIPT_OUTCOME" = "failure" ] && [ -n "$DATA_CHECK_FAILURES" ]; then
+            echo "⚠️ The data checks stopped the update. Check the logs above for details."
+            TITLE="⚠️ Toolforge Scribe-Server Update Stopped by the Data Checks"
+            BODY="$TITLE - The data on Toolforge wasn't changed."
+            FORMATTED_BODY="<h4>$TITLE</h4><p>The update was stopped before the data was converted, so the data on Toolforge wasn't changed.</p><h5>🔍 Failed checks: $DATA_CHECK_FAILURES</h5>$(html_pre "$DATA_CHECK_DETAILS")"
+            if [ -n "$DATA_FIELD_DROPS" ]; then
+              FORMATTED_BODY+="<h5>📉 Fields with less than ${DATA_DROP_FAIL_UNDER}% of the previous update's total:</h5>$(html_pre "$DATA_FIELD_DROPS")"
+            fi
+            FORMATTED_BODY+="<h5>➡️ Next steps:</h5><ul><li>If the missing or dropped data is expected (e.g. it was removed from Wikidata), run the workflow again with <strong>allow data drop</strong> selected.</li><li>If a contract form will stay missing, it needs to be removed from the Scribe-Data contracts, as the contracts check will otherwise fail each month.</li><li>Otherwise, check Scribe-Data and Wikidata for what caused the drop.</li></ul><p><a href='$RUN_URL'>View Full Log</a></p>"
+          else
+            echo "❌ Deployment failed. Check the logs above for details."
+            TITLE="❌ Toolforge Server Update Failed"
+            BODY="$TITLE - Automated update process encountered an error."
+            FORMATTED_BODY="<h4>$TITLE</h4><p>⚠️ The automated update process encountered an error.</p><h5>🔍 Details:</h5><ul><li><strong>Workflow:</strong> $GITHUB_WORKFLOW</li><li><strong>Job:</strong> $GITHUB_JOB</li><li><strong>Branch:</strong> $GITHUB_REF_NAME</li></ul><p><a href='$RUN_URL'>View Full Log</a></p><h5>⚠️ Common Issues:</h5><ul><li>SSH authentication to Toolforge</li><li>Wikidata dump download timeout</li><li>Corrupted/Bad Wikidata dump downloaded</li><li>SQLite generation errors</li><li>Network connectivity issues</li></ul><p>Please check the logs for more details.</p>"
+          fi
+
+          JSON_PAYLOAD=$(jq -n --arg body "$BODY" --arg formatted_body "$FORMATTED_BODY" \
+            '{msgtype: "m.text", format: "org.matrix.custom.html", body: $body, formatted_body: $formatted_body}')
 
           # Generate a unique transaction ID and URL-encode the room ID
           TXN_ID=$(date +%s%N)
           ROOM_ID=$(python3 -c "import urllib.parse; print(urllib.parse.quote('${{ secrets.MATRIX_DATA_ROOM_ID }}'))")
 
-           curl -X PUT "${{ secrets.MATRIX_HOMESERVER }}/_matrix/client/v3/rooms/${ROOM_ID}/send/m.room.message/${TXN_ID}" \
+          curl -X PUT "${{ secrets.MATRIX_HOMESERVER }}/_matrix/client/v3/rooms/${ROOM_ID}/send/m.room.message/${TXN_ID}" \
             -H "Authorization: Bearer ${{ secrets.MATRIX_SCRIBE_BOT_ACCESS_TOKEN }}" \
             -H "Content-Type: application/json" \
-            -d "{
-              \"msgtype\": \"m.text\",
-              \"format\": \"org.matrix.custom.html\",
-              \"body\": \"$TITLE - Automated update process encountered an error.\",
-              \"formatted_body\": \"<h4>$TITLE</h4><p>⚠️ The automated update process encountered an error.</p><h5>🔍 Details:</h5><ul><li><strong>Workflow:</strong> ${{ github.workflow }}</li><li><strong>Job:</strong> ${{ github.job }}</li><li><strong>Branch:</strong> ${{ github.ref_name }}</li></ul><p><a href='$RUN_URL'>View Full Log</a></p><h5>⚠️ Common Issues:</h5><ul><li>SSH authentication to Toolforge</li><li>Wikidata dump download timeout</li><li>Corrupted/Bad Wikidata dump downloaded</li><li>SQLite generation errors</li><li>Network connectivity issues</li></ul><p>Please check the logs for more details.</p>\"
-            }" || echo "⚠️ Failed to send Matrix notification (non-fatal)"
+            -d "$JSON_PAYLOAD" || echo "⚠️ Failed to send Matrix notification (non-fatal)"
