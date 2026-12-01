@@ -49,20 +49,14 @@ format_data_drops() {
 # Contracts
 
 log "Running: scribe-data cc -od $FILTERED_EXPORT_DIR"
-CC_OUTPUT=$(scribe-data cc -od "$FILTERED_EXPORT_DIR" 2>&1) || {
-    echo "$CC_OUTPUT"
-    error "Failed to check the data against the contracts"
-    exit 1
-}
-
-# scribe-data cc exits with 0 even if forms are missing, so its output is checked.
-if grep -q "All languages have complete data contracts!" <<< "$CC_OUTPUT"; then
+if CC_OUTPUT=$(scribe-data cc -od "$FILTERED_EXPORT_DIR" 2>&1); then
     success "The data has all forms that the contracts need"
 else
+    # scribe-data cc exits with 1 if forms are missing or if the check couldn't be run, so the missing forms are read from its output.
     MISSING_FORMS=$(sed -n '/^Missing Forms:/,$p' <<< "$CC_OUTPUT" | sed '1d;/^$/d')
     if [ -z "$MISSING_FORMS" ]; then
         echo "$CC_OUTPUT"
-        error "Couldn't read the result of scribe-data cc"
+        error "Failed to check the data against the contracts"
         exit 1
     fi
 
