@@ -14,6 +14,7 @@
   - [Build and Run the Server](#build-and-run-the-server)
     - [Building Locally](#building-locally)
     - [Deploying with GitHub Actions](#deploying-with-github-actions)
+  - [Data Update Checks](#data-update-checks)
   - [Python Tooling Setup](#python-tooling-setup)
   - [Install PyICU](#install-pyicu)
 
@@ -233,6 +234,32 @@ Notes:
   toolforge webservice --mem 4Gi --cpu 2 trixie start \
     /data/project/scribe-server/Scribe-Server/start-script.sh
   ```
+
+<sub><a href="#top">Back to top.</a></sub>
+
+### Data Update Checks
+
+The [data update workflow](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) runs on the 1st of each month. Before [`update_data.sh`](./update_data.sh) converts the new data to SQLite, it checks the data so that missing data or a large drop in data isn't deployed:
+
+1. `scribe-data cc` checks that the data has all the forms that the [data contracts](https://github.com/scribe-org/Scribe-Data/tree/main/src/scribe_data/resources/data_contracts) need.
+2. `scribe-data glf` saves the total data for each language and data type to a log file, and `scribe-data clf` compares it with the log file of the previous update. The check fails if a data type has less than 80% of its previous total.
+   - Drops in the totals of single fields (e.g. the plurals of English nouns) are also listed, but don't stop the update, as fields with little data can change a lot between updates.
+
+If a check fails, the update stops before anything is deployed, so the data on Toolforge doesn't change. A Matrix message then says which check failed and what data is missing or dropped.
+
+If the missing or dropped data is expected, like when data was removed from Wikidata on purpose, maintainers can continue the update:
+
+1. Go to the [Update Scribe Data and Deploy to Toolforge](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) workflow.
+2. Select **Run workflow** on the `main` branch, select **allow data drop** and run it.
+
+The checks still run and their results are sent to Matrix, but the update continues. Scheduled runs always stop if a check fails.
+
+Notes:
+
+- The log files of each deployed update are kept as a workflow artifact for 90 days, and the next update is compared with them. A forced update's totals become the new baseline, so the next update won't stop for the same drop in data.
+- A form that's missing for good will fail the contracts check in each update until it's removed from the Scribe-Data contracts.
+- If there's no log file from a previous update, like for the first update or if the last one was more than 90 days ago, only the contracts check is run.
+- When running `update_data.sh` locally, the log files are saved to `data_logs/latest`. To compare the next run with them, move them to `data_logs/previous`. The check can be changed with `DATA_DROP_FAIL_UNDER=90 ./update_data.sh` and skipped with `ALLOW_DATA_DROP=true ./update_data.sh`.
 
 <sub><a href="#top">Back to top.</a></sub>
 

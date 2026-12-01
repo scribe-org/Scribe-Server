@@ -26,6 +26,10 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
   - Failed steps on Toolforge now fail the data update workflow instead of the rest of the deployment running as the login user.
   - The data update workflow builds the migration tool and uploads it to Toolforge, as Go isn't available to the tool user there, so the migration always runs the latest code.
 - Data updates now install the latest `scribe-data` release from PyPI instead of cloning the `main` branch ([#137](https://github.com/scribe-org/Scribe-Server/issues/137)).
+- Data updates check the new data before it's converted, and stop if forms that the contracts need are missing or if a data type has less than 80% of the previous update's total ([#16](https://github.com/scribe-org/Scribe-Server/issues/16)).
+  - The log files with the data totals of each deployed update are kept for 90 days to compare the next update with.
+  - Drops in the totals of fields are listed in the Matrix message, but don't stop the update.
+  - Maintainers can run the data update workflow with **allow data drop** selected to continue an update even if the checks fail ([#140](https://github.com/scribe-org/Scribe-Server/issues/140)).
 
 ### ✨ Features
 
