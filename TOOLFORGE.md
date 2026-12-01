@@ -239,7 +239,7 @@ Notes:
 
 ### Data Update Checks
 
-The [data update workflow](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) runs on the 1st of each month. Before [`update_data.sh`](./update_data.sh) converts the new data to SQLite, it checks the data so that missing data or a large drop in data isn't deployed:
+The [data update workflow](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) runs on the 1st of each month. Before [`update_data.sh`](./update_data.sh) converts the new data to SQLite, it checks the data with [`check_data.sh`](./check_data.sh) so that missing data or a large drop in data isn't deployed:
 
 1. `scribe-data cc` checks that the data has all the forms that the [data contracts](https://github.com/scribe-org/Scribe-Data/tree/main/src/scribe_data/resources/data_contracts) need.
 2. `scribe-data glf` saves the total data for each language and data type to a log file, and `scribe-data clf` compares it with the log file of the previous update. The check fails if a data type has less than 80% of its previous total.
@@ -259,7 +259,7 @@ Notes:
 - The log files of each deployed update are kept as a workflow artifact for 90 days, and the next update is compared with them. A forced update's totals become the new baseline, so the next update won't stop for the same drop in data.
 - A form that's missing for good will fail the contracts check in each update until it's removed from the Scribe-Data contracts.
 - If there's no log file from a previous update, like for the first update or if the last one was more than 90 days ago, only the contracts check is run.
-- When running `update_data.sh` locally, the log files are saved to `data_logs/latest`. To compare the next run with them, move them to `data_logs/previous`. The check can be changed with `DATA_DROP_FAIL_UNDER=90 ./update_data.sh` and skipped with `ALLOW_DATA_DROP=true ./update_data.sh`.
+- When running `update_data.sh` locally, the log files are saved to `data_logs/latest`. To compare the next run with them, move them to `data_logs/previous`. The threshold can be changed with `DATA_DROP_FAIL_UNDER=90 ./update_data.sh`, and `ALLOW_DATA_DROP=true ./update_data.sh` continues the update if a check fails.
 
 <sub><a href="#top">Back to top.</a></sub>
 
