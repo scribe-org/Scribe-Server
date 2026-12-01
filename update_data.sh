@@ -303,6 +303,12 @@ done
 
 success "Profanity and prepositions queried successfully"
 
+# MARK: Check Data
+
+# Stops the update if the data is missing contract forms or has dropped a lot since the last update.
+# The checks and their settings (DATA_DROP_FAIL_UNDER and ALLOW_DATA_DROP) are in check_data.sh.
+source "$PROJECT_ROOT/check_data.sh"
+
 # MARK: Convert Filtered Data to SQLite
 
 log "🗄️  Converting filtered data to SQLite format..."
@@ -395,6 +401,7 @@ log "  • Total dump combinations: $TOTAL_COMBINATIONS"
 log "  • Profanity languages: ${PROFANITY_LANGUAGES[*]}"
 log "  • Preposition languages: ${PREPOSITION_LANGUAGES[*]}"
 log "  • Data Generation: Completed"
+log "  • Data Checks: $DATA_CHECK_SUMMARY"
 log "  • Contracts: Exported fresh from Scribe-Data ($CONTRACT_FILES copied to $SERVER_CONTRACTS_DIR)"
 log "  • SQLite Conversion: Completed"
 log "  • Files Copied: $SQLITE_FILES files"
