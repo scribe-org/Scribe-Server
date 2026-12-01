@@ -252,7 +252,9 @@ If the missing or dropped data is expected, like when data was removed from Wiki
 1. Go to the [Update Scribe Data and Deploy to Toolforge](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) workflow.
 2. Select **Run workflow** on the `main` branch, select **allow data drop** and run it.
 
-The checks still run and their results are sent to Matrix, but the update continues. Scheduled runs always stop if a check fails.
+The **allow data drop** checkbox lets the update continue if either check fails, so it covers both a large drop in data and missing contract forms. The checks still run and their results are sent to Matrix, but the update continues. Scheduled runs can't select it, so they always stop if a check fails.
+
+Start a new run with **Run workflow** rather than using **Re-run jobs** on the stopped run, as a re-run keeps the inputs of the original run, so the checkbox would still be unselected.
 
 Notes:
 

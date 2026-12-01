@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_data_drop:
-        description: "Continue the update even if the data checks fail (missing contract forms or a large drop in data)"
+        description: "allow data drop"
         type: boolean
         default: false
 
