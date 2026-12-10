@@ -58,6 +58,7 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 - The SQLite to MariaDB migration tool exits with an error if any table fails to migrate rather than exiting successfully so that the data update workflow fails, and reading SQLite tables and schemas returns an error instead of partial results if reading rows fails partway through ([#119](https://github.com/scribe-org/Scribe-Server/issues/119)).
 - German data contract fixes for missing `displayValue` fields on declensions, and fully indexed conjugations/declensions.
 - English was added to the server UI example language requests and supported language list ([#131](https://github.com/scribe-org/Scribe-Server/issues/131)).
+- `make install-tools` no longer fails on Go 1.25+, as the unused `atlas` tool and the `generate-db` target were removed ([#145](https://github.com/scribe-org/Scribe-Server/issues/145)).
 
 ### 📝 Documentation
 
