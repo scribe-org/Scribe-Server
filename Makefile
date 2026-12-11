@@ -1,4 +1,4 @@
-.PHONY: clean build test test-cover check-coverage run fmt tidy install-tools generate generate-api generate-db execute-binary dev docs docs-serve migrate build-migrate update-data install-hooks lint
+.PHONY: clean build test test-cover check-coverage run fmt tidy install-tools generate generate-api execute-binary dev docs docs-serve migrate build-migrate update-data install-hooks lint
 
 BINARY_NAME=./bin/scribe-server
 MIGRATE_BINARY=./bin/migrate-scribe-data
@@ -70,7 +70,6 @@ tidy:
 # Install the tools for local development.
 install-tools:
 	go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
-	go install ariga.io/atlas/cmd/atlas@latest
 	go install github.com/air-verse/air@latest
 	go install github.com/swaggo/swag/cmd/swag@latest
 	go get github.com/go-sql-driver/mysql
@@ -89,15 +88,10 @@ install-tools:
 # Create or update generated code and docs.
 generate:
 	@$(MAKE) generate-api
-	@$(MAKE) generate-db
 	@$(MAKE) docs
 
 generate-api:
 	go generate -x ./api/...
-	@$(MAKE) tidy
-
-generate-db:
-	go generate -x ./db/...
 	@$(MAKE) tidy
 
 # Generate Swagger docs.
