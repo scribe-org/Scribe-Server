@@ -363,7 +363,14 @@ jobs:
             if [ -n "$DATA_FIELD_DROPS" ]; then
               FORMATTED_BODY+="<h5>📉 Fields with less than ${DATA_DROP_FAIL_UNDER}% of the previous update's total:</h5>$(html_pre "$DATA_FIELD_DROPS")"
             fi
-            FORMATTED_BODY+="<h5>➡️ Next steps:</h5><ul><li>If the missing or dropped data is expected (e.g. it was removed from Wikidata), run the workflow again with <strong>allow data drop</strong> selected.</li><li>If a contract form will stay missing, it needs to be removed from the Scribe-Data contracts, as the contracts check will otherwise fail each month.</li><li>Otherwise, check Scribe-Data and Wikidata for what caused the drop.</li></ul><p><a href='$RUN_URL'>View Full Log</a></p>"
+            FORMATTED_BODY+="<h5>➡️ Next steps:</h5><ul>"
+            if [[ " $DATA_CHECK_FAILURES " == *" contracts "* ]]; then
+              FORMATTED_BODY+="<li>Missing contract forms need to be fixed in the Scribe-Data contracts, and the update can't be continued with <strong>allow data drop</strong>. Check if the forms were renamed or removed from Wikidata.</li>"
+            fi
+            if [[ " $DATA_CHECK_FAILURES " == *" data_drop "* ]]; then
+              FORMATTED_BODY+="<li>If the drop in data is expected (e.g. it was removed from Wikidata), run the workflow again with <strong>allow data drop</strong> selected. Otherwise, check Scribe-Data and Wikidata for what caused the drop.</li>"
+            fi
+            FORMATTED_BODY+="</ul><p><a href='$RUN_URL'>View Full Log</a></p>"
           else
             echo "❌ Deployment failed. Check the logs above for details."
             TITLE="❌ Toolforge Server Update Failed"

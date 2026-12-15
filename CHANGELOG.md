@@ -29,7 +29,7 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 - Data updates check the new data before it's converted, and stop if forms that the contracts need are missing or if a data type has less than 80% of the previous update's total ([#16](https://github.com/scribe-org/Scribe-Server/issues/16)).
   - The log files with the data totals of each deployed update are kept for 90 days to compare the next update with.
   - Drops in the totals of fields are listed in the Matrix message, but don't stop the update.
-  - Maintainers can run the data update workflow with **allow data drop** selected to continue an update even if the checks fail ([#140](https://github.com/scribe-org/Scribe-Server/issues/140)).
+  - Maintainers can run the data update workflow with **allow data drop** selected to continue an update even if a data type has less than 80% of the previous update's total ([#140](https://github.com/scribe-org/Scribe-Server/issues/140)).
 
 ### ✨ Features
 

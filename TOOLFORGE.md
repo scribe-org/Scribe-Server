@@ -247,21 +247,23 @@ The [data update workflow](https://github.com/scribe-org/Scribe-Server/actions/w
 
 If a check fails, the update stops before anything is deployed, so the data on Toolforge doesn't change. A Matrix message then says which check failed and what data is missing or dropped.
 
-If the missing or dropped data is expected, like when data was removed from Wikidata on purpose, maintainers can continue the update:
+Missing contract forms always stop the update, as they need to be fixed in the Scribe-Data contracts.
+
+If a drop in data is expected, like when data was removed from Wikidata on purpose, maintainers can continue the update:
 
 1. Go to the [Update Scribe Data and Deploy to Toolforge](https://github.com/scribe-org/Scribe-Server/actions/workflows/update_scribe_data.yml) workflow.
 2. Select **Run workflow** on the `main` branch, select **allow data drop** and run it.
 
-The **allow data drop** checkbox lets the update continue if either check fails, so it covers both a large drop in data and missing contract forms. The checks still run and their results are sent to Matrix, but the update continues. Scheduled runs can't select it, so they always stop if a check fails.
+The **allow data drop** checkbox only lets the update continue if the data drop check fails. The checks still run and their results are sent to Matrix, but the update continues. Scheduled runs can't select it, so they always stop if a check fails.
 
 Start a new run with **Run workflow** rather than using **Re-run jobs** on the stopped run, as a re-run keeps the inputs of the original run, so the checkbox would still be unselected.
 
 Notes:
 
 - The log files of each deployed update are kept as a workflow artifact for 90 days, and the next update is compared with them. A forced update's totals become the new baseline, so the next update won't stop for the same drop in data.
-- A form that's missing for good will fail the contracts check in each update until it's removed from the Scribe-Data contracts.
+- A form that's missing for good will stop each update until it's removed from the Scribe-Data contracts.
 - If there's no log file from a previous update, like for the first update or if the last one was more than 90 days ago, only the contracts check is run.
-- When running `update_data.sh` locally, the log files are saved to `data_logs/latest`. To compare the next run with them, move them to `data_logs/previous`. The threshold can be changed with `DATA_DROP_FAIL_UNDER=90 ./update_data.sh`, and `ALLOW_DATA_DROP=true ./update_data.sh` continues the update if a check fails.
+- When running `update_data.sh` locally, the log files are saved to `data_logs/latest`. To compare the next run with them, move them to `data_logs/previous`. The threshold can be changed with `DATA_DROP_FAIL_UNDER=90 ./update_data.sh`, and `ALLOW_DATA_DROP=true ./update_data.sh` continues the update if the data drop check fails.
 
 <sub><a href="#top">Back to top.</a></sub>
 

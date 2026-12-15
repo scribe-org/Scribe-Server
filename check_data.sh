@@ -8,14 +8,15 @@
 #   - scribe-data cc checks that the data has all the forms that the contracts need.
 #   - scribe-data clf checks that no data type has less than DATA_DROP_FAIL_UNDER% of the previous update's total.
 # Drops in the totals of fields are reported, but don't stop the update.
-# If ALLOW_DATA_DROP is true, failed checks are reported and the update continues.
+# If ALLOW_DATA_DROP is true, a drop in data is reported and the update continues.
+# Missing contract forms always stop the update, as they need to be fixed in the Scribe-Data contracts.
 
 # MARK: Config
 
 # The data checks stop the update if a data type has less than this percent of the previous update's total.
 DATA_DROP_FAIL_UNDER=${DATA_DROP_FAIL_UNDER:-80}
 
-# Set to true to report failed data checks but continue the update, e.g. when Wikidata data was removed on purpose.
+# Set to true to report a drop in data but continue the update, e.g. when Wikidata data was removed on purpose.
 ALLOW_DATA_DROP=${ALLOW_DATA_DROP:-false}
 
 # Log files with the data totals of the previous update and of this update.
@@ -48,8 +49,9 @@ format_data_drops() {
 
 # Contracts
 
-log "Running: scribe-data cc -od $FILTERED_EXPORT_DIR"
-if CC_OUTPUT=$(scribe-data cc -od "$FILTERED_EXPORT_DIR" 2>&1); then
+# The data is checked against the contracts that it was filtered with.
+log "Running: scribe-data cc -cd $CONTRACTS_DIR -od $FILTERED_EXPORT_DIR"
+if CC_OUTPUT=$(scribe-data cc -cd "$CONTRACTS_DIR" -od "$FILTERED_EXPORT_DIR" 2>&1); then
     success "The data has all forms that the contracts need"
 else
     # scribe-data cc exits with 1 if forms are missing or if the check couldn't be run, so the missing forms are read from its output.
@@ -158,12 +160,16 @@ fi
 if [ ${#DATA_CHECK_FAILURES[@]} -eq 0 ]; then
     DATA_CHECK_SUMMARY="Passed"
     success "Data checks passed"
+elif [[ " ${DATA_CHECK_FAILURES[*]} " == *" contracts "* ]]; then
+    error "Data checks failed (${DATA_CHECK_FAILURES[*]}), so the update was stopped before converting the data"
+    error "Missing contract forms need to be fixed in the Scribe-Data contracts, as ALLOW_DATA_DROP only allows a drop in data"
+    exit 1
 elif [ "$ALLOW_DATA_DROP" = "true" ]; then
     DATA_CHECK_SUMMARY="Failed (${DATA_CHECK_FAILURES[*]}), but allowed with ALLOW_DATA_DROP"
     warning "Data checks failed (${DATA_CHECK_FAILURES[*]}), but the update continues as ALLOW_DATA_DROP is true"
 else
     error "Data checks failed (${DATA_CHECK_FAILURES[*]}), so the update was stopped before converting the data"
-    error "If the missing or dropped data is expected, run the update again with ALLOW_DATA_DROP=true"
+    error "If the drop in data is expected, run the update again with ALLOW_DATA_DROP=true"
     exit 1
 fi
 
