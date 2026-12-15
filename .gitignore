@@ -37,3 +37,6 @@ tmp/
 contracts/*.yaml
 contracts/*.yml
 contracts.new/
+
+# Scribe-Data log files with the data totals of updates (saved by update_data.sh)
+data_logs/
