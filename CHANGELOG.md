@@ -10,6 +10,8 @@ Scribe tries to follow [semantic versioning](https://semver.org/), a MAJOR.MINOR
 
 Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
+## [Upcoming] Scribe-Server 1.X.Y
+
 ## Scribe-Server 1.0.0
 
 ### 🚀 Deployment
