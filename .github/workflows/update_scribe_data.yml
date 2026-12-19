@@ -214,19 +214,14 @@ jobs:
             echo "📤 Extracting new data..."
             tar -xzf scribe-data-sqlite.tar.gz -C ./packs/sqlite/
 
-            # Replace the data contracts that are served by the API.
-            # Note: Contracts are extracted to a new directory first so a failed extraction keeps the current ones.
+            # Extract the data contracts that are served by the API to a new directory.
+            # They only replace the current ones after the migration succeeds, so that the API never
+            # serves new contracts with old data, or old contracts with new data.
             echo "📜 Extracting new data contracts..."
             rm -rf ./contracts.new
             mkdir -p ./contracts.new
-            if tar -xzf scribe-data-contracts.tar.gz -C ./contracts.new/; then
-              rm -rf ./contracts
-              mv ./contracts.new ./contracts
-              echo "✅ Data contracts updated: $(ls ./contracts | tr '\n' ' ')"
-            else
-              rm -rf ./contracts.new
-              echo "⚠️ Failed to extract data contracts, keeping the current ones."
-            fi
+            tar -xzf scribe-data-contracts.tar.gz -C ./contracts.new/ \
+              || { rm -rf ./contracts.new; echo "❌ Failed to extract data contracts."; exit 1; }
 
             # Install the migration tool that was built in the workflow.
             # The uploaded file is owned by the login user, so it's copied to make the tool user its owner.
@@ -236,10 +231,16 @@ jobs:
               && chmod +x ./bin/migrate-scribe-data.tmp \
               && mv ./bin/migrate-scribe-data.tmp ./bin/migrate-scribe-data \
               && rm ../migrate-scribe-data \
-              || { echo "❌ Failed to install migration tool."; exit 1; }
+              || { rm -rf ./contracts.new; echo "❌ Failed to install migration tool."; exit 1; }
 
             echo "🔄 Running migration tool..."
-            ./bin/migrate-scribe-data || { echo "❌ Migration failed."; exit 1; }
+            ./bin/migrate-scribe-data \
+              || { rm -rf ./contracts.new; echo "❌ Migration failed, so the current data contracts were kept."; exit 1; }
+
+            # Replace the data contracts now that the new data is in the database.
+            rm -rf ./contracts
+            mv ./contracts.new ./contracts
+            echo "✅ Data contracts updated: $(ls ./contracts | tr '\n' ' ')"
 
             # Clean up the deployment packages.
             rm ./scribe-data-sqlite.tar.gz ./scribe-data-contracts.tar.gz

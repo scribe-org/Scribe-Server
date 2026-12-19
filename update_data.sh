@@ -352,34 +352,40 @@ success "SQLite files copied successfully"
 # MARK: To Contracts
 
 # The API serves the contracts, so the exported contracts replace the server's contracts.
-# Note: Contracts are copied to a new directory first so a failed copy doesn't remove the current ones.
+# They're copied to a new directory and only replace the current ones after the migration succeeds,
+# so that the API never serves new contracts with old data if the update fails.
 SERVER_CONTRACTS_DIR="./contracts"
-log "📜 Copying data contracts to server..."
-rm -rf "$SERVER_CONTRACTS_DIR.new"
-mkdir -p "$SERVER_CONTRACTS_DIR.new"
-cp -f "$TEMP_DIR/$CONTRACTS_DIR"/*.yaml "$SERVER_CONTRACTS_DIR.new/" || {
-    error "Failed to copy data contracts to $SERVER_CONTRACTS_DIR"
-    rm -rf "$SERVER_CONTRACTS_DIR.new"
+NEW_SERVER_CONTRACTS_DIR="$SERVER_CONTRACTS_DIR.new"
+log "📜 Copying data contracts to $NEW_SERVER_CONTRACTS_DIR..."
+rm -rf "$NEW_SERVER_CONTRACTS_DIR"
+mkdir -p "$NEW_SERVER_CONTRACTS_DIR"
+cp -f "$TEMP_DIR/$CONTRACTS_DIR"/*.yaml "$NEW_SERVER_CONTRACTS_DIR/" || {
+    error "Failed to copy data contracts to $NEW_SERVER_CONTRACTS_DIR"
+    rm -rf "$NEW_SERVER_CONTRACTS_DIR"
     exit 1
 }
-rm -rf "$SERVER_CONTRACTS_DIR"
-mv "$SERVER_CONTRACTS_DIR.new" "$SERVER_CONTRACTS_DIR"
-
-CONTRACT_FILES=$(find "$SERVER_CONTRACTS_DIR" -name "*.yaml" | wc -l | tr -d ' ')
-success "Copied $CONTRACT_FILES data contracts to $SERVER_CONTRACTS_DIR"
 
 # MARK: Migration
 
 if [ "$SKIP_MIGRATION" != "true" ]; then
     log "🔄 Running database migration..."
     make migrate || {
-        error "Migration failed"
+        error "Migration failed, so the current data contracts in $SERVER_CONTRACTS_DIR were kept"
+        rm -rf "$NEW_SERVER_CONTRACTS_DIR"
         exit 1
     }
     success "Database migration completed successfully"
 else
     log "⏭️ Skipping migration (running in CI/CD)"
 fi
+
+# MARK: Replace Contracts
+
+rm -rf "$SERVER_CONTRACTS_DIR"
+mv "$NEW_SERVER_CONTRACTS_DIR" "$SERVER_CONTRACTS_DIR"
+
+CONTRACT_FILES=$(find "$SERVER_CONTRACTS_DIR" -name "*.yaml" | wc -l | tr -d ' ')
+success "Copied $CONTRACT_FILES data contracts to $SERVER_CONTRACTS_DIR"
 
 # MARK: Finish
 
