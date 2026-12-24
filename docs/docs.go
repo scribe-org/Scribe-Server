@@ -89,7 +89,7 @@ const docTemplate = `{
         },
         "/api/v1/data-version/{lang}": {
             "get": {
-                "description": "Provides last modified timestamps for each data type of the specified language.",
+                "description": "Provides API version details and last modified timestamps for each data type of the specified language.",
                 "consumes": [
                     "application/json"
                 ],
@@ -444,9 +444,17 @@ const docTemplate = `{
         "models.LanguageVersionResponse": {
             "type": "object",
             "properties": {
+                "api_version": {
+                    "description": "Major version of this API endpoint",
+                    "type": "integer"
+                },
                 "language": {
                     "description": "ISO code of the language",
                     "type": "string"
+                },
+                "latest_api_version": {
+                    "description": "Latest major API version available on the server",
+                    "type": "integer"
                 },
                 "versions": {
                     "description": "Map of data types to version identifiers",

@@ -78,9 +78,15 @@ definitions:
     type: object
   models.LanguageVersionResponse:
     properties:
+      api_version:
+        description: Major version of this API endpoint
+        type: integer
       language:
         description: ISO code of the language
         type: string
+      latest_api_version:
+        description: Latest major API version available on the server
+        type: integer
       versions:
         additionalProperties:
           type: string
@@ -180,8 +186,8 @@ paths:
     get:
       consumes:
       - application/json
-      description: Provides last modified timestamps for each data type of the specified
-        language.
+      description: Provides API version details and last modified timestamps for each
+        data type of the specified language.
       parameters:
       - description: Language code (ISO 639-1)
         example: fr
