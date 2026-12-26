@@ -12,6 +12,8 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
 ## [Upcoming] Scribe-Server 1.X.Y
 
+## Scribe-Server 1.0.1
+
 ### ✨ Features
 
 - `/api/v1/data-version/{lang}` now returns `api_version` and `latest_api_version` so client apps can check whether a newer API version is available ([#149](https://github.com/scribe-org/Scribe-Server/issues/149)).
