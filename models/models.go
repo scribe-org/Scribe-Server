@@ -55,6 +55,10 @@ type LanguageDataVersion struct {
 type LanguageVersionResponse struct {
 	// ISO code of the language
 	Language string `json:"language"`
+	// Major version of this API endpoint
+	APIVersion int `json:"api_version"`
+	// Latest major API version available on the server
+	LatestAPIVersion int `json:"latest_api_version"`
 	// Map of data types to version identifiers
 	Versions map[string]string `json:"versions"`
 }

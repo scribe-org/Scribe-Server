@@ -159,10 +159,10 @@ func GetLanguageData(c *gin.Context) {
 
 // MARK: Language Version Info
 
-// GetLanguageVersion returns version information (last modified dates) for all data types of a given language.
+// GetLanguageVersion returns version information (API version and last modified dates) for all data types of a given language.
 //
 // @Summary Get version information for a language
-// @Description Provides last modified timestamps for each data type of the specified language.
+// @Description Provides API version details and last modified timestamps for each data type of the specified language.
 // @Tags Language Data
 // @Accept  json
 // @Produce  json
@@ -203,8 +203,10 @@ func GetLanguageVersion(c *gin.Context) {
 	}
 
 	response := models.LanguageVersionResponse{
-		Language: lang,
-		Versions: versions,
+		Language:         lang,
+		APIVersion:       constants.V1APIVersion,
+		LatestAPIVersion: constants.LatestAPIVersion,
+		Versions:         versions,
 	}
 
 	HandleSuccess(c, response)

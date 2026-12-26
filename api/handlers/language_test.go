@@ -575,7 +575,15 @@ func TestGetLanguageVersion_SuccessMapShape(t *testing.T) {
 
 	assert.Equal(t, "en", capturedLang)
 	assert.Equal(t, "en", resp.Language)
+	assert.Equal(t, constants.V1APIVersion, resp.APIVersion)
+	assert.Equal(t, constants.LatestAPIVersion, resp.LatestAPIVersion)
 	assert.Equal(t, expectedVersions, resp.Versions)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.Equal(t, "en", raw["language"])
+	assert.Equal(t, float64(constants.V1APIVersion), raw["api_version"])
+	assert.Equal(t, float64(constants.LatestAPIVersion), raw["latest_api_version"])
 
 	// Verify the <datatype>_last_modified map shape.
 	for key, value := range resp.Versions {
@@ -619,6 +627,8 @@ func TestGetLanguageVersion_FallbackDate(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 
 		assert.Equal(t, "en", resp.Language)
+		assert.Equal(t, constants.V1APIVersion, resp.APIVersion)
+		assert.Equal(t, constants.LatestAPIVersion, resp.LatestAPIVersion)
 		assert.Equal(t, fallbackVersions, resp.Versions)
 		assert.Equal(t, "2026-10-20 14:32:00", resp.Versions["nouns_last_modified"])
 		assert.Equal(t, "1970-01-01", resp.Versions["verbs_last_modified"])
@@ -649,6 +659,8 @@ func TestGetLanguageVersion_FallbackDate(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 
 		assert.Equal(t, "en", resp.Language)
+		assert.Equal(t, constants.V1APIVersion, resp.APIVersion)
+		assert.Equal(t, constants.LatestAPIVersion, resp.LatestAPIVersion)
 		assert.Equal(t, "1970-01-01", resp.Versions["nouns_last_modified"])
 	})
 }
@@ -678,12 +690,16 @@ func TestGetLanguageVersion_EmptyMap(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 
 	assert.Equal(t, "de", resp.Language)
+	assert.Equal(t, constants.V1APIVersion, resp.APIVersion)
+	assert.Equal(t, constants.LatestAPIVersion, resp.LatestAPIVersion)
 	assert.NotNil(t, resp.Versions)
 	assert.Empty(t, resp.Versions)
 
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
 	assert.Equal(t, "de", raw["language"])
+	assert.Equal(t, float64(constants.V1APIVersion), raw["api_version"])
+	assert.Equal(t, float64(constants.LatestAPIVersion), raw["latest_api_version"])
 	assert.Equal(t, map[string]any{}, raw["versions"])
 }
 
