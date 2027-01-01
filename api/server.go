@@ -134,7 +134,7 @@ func setupStaticFiles(r *gin.Engine) {
 		return
 	}
 
-	// The config file has the database password, so it must never be inside the served directory.
+	// The config file must never be inside the served directory.
 	if configFile := configFileUsed(); isInsideDir(configFile, absPath) {
 		fatalf("fileSystem %s contains the config file %s, so it would be served at /packs. Set fileSystem to the packs directory, e.g. \"./packs\"", absPath, configFile)
 		return
@@ -174,7 +174,7 @@ func packsHandler(absPath, sqlitePath string) gin.HandlerFunc {
 			return
 		}
 
-		// Hidden files and directories like .git, .env and .DS_Store are never served.
+		// Hidden files and directories like .DS_Store are never served.
 		if isHiddenPath(path) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "File not found"})
 			return
@@ -236,7 +236,11 @@ func isInsideDir(file, dir string) bool {
 		return false
 	}
 	absFile, err := resolveAbsPath(file)
-	return err == nil && strings.HasPrefix(absFile, dir+string(filepath.Separator))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dir, absFile)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // isHiddenPath returns whether any part of the path is a hidden file or directory.

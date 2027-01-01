@@ -138,6 +138,29 @@ func TestSetupStaticFilesStartup(t *testing.T) {
 		assert.Equal(t, http.StatusOK, get(router, "/packs/sqlite/ENLanguageData.sqlite").Code)
 	})
 
+	t.Run("fatal error when the served directory is a parent of the config file", func(t *testing.T) {
+		for _, fileSystem := range []string{"/", filepath.Dir(t.TempDir())} {
+			replace(t, &configFileUsed, func() string { return filepath.Join(t.TempDir(), "config.yaml") })
+			var fatal string
+			replace(t, &fatalf, func(format string, v ...any) { fatal = fmt.Sprintf(format, v...) })
+
+			setupStaticTestRouter(t, fileSystem)
+
+			assert.Contains(t, fatal, "contains the config file", fileSystem)
+		}
+	})
+
+	t.Run("serves packs when the config file is in a directory with a similar name", func(t *testing.T) {
+		root := setupPacksDir(t)
+		writeTestFile(t, filepath.Join(root, "packs-config", "config.yaml"), outsideContent)
+		replace(t, &configFileUsed, func() string { return filepath.Join(root, "packs-config", "config.yaml") })
+		replace(t, &fatalf, func(format string, v ...any) { t.Fatalf("unexpected fatal error: "+format, v...) })
+
+		router := setupStaticTestRouter(t, filepath.Join(root, "packs"))
+
+		assert.Equal(t, http.StatusOK, get(router, "/packs/sqlite/ENLanguageData.sqlite").Code)
+	})
+
 	t.Run("uses ./packs by default", func(t *testing.T) {
 		root := setupPacksDir(t)
 		t.Chdir(root)

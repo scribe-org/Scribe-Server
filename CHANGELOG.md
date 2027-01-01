@@ -18,7 +18,7 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
 ### 🐞 Bug Fixes
 
-- The example config serves `./packs` as the `fileSystem`, `/packs` never serves or lists hidden files like `.env` and `.git`, and the server doesn't start if the config file is inside the served directory.
+- The example config uses `./packs` as the `fileSystem`, and `/packs` no longer serves or lists hidden files like `.DS_Store`.
 
 ## Scribe-Server v1.0.1
 
