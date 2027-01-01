@@ -12,6 +12,10 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
 ## [Upcoming] Scribe-Server 1.X.Y
 
+### ⬆️ Dependencies
+
+- All production and development dependencies were updated.
+
 ## Scribe-Server v1.0.1
 
 ### ✨ Features
