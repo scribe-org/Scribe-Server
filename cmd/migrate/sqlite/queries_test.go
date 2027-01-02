@@ -60,17 +60,25 @@ func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	return db, mock
 }
 
-// expectMigration expects a new MariaDB table to be created and filled with a single row.
+// expectMigration expects a new MariaDB table to be created, filled with a single row and renamed to the table that's served.
 func expectMigration(mock sqlmock.Sqlmock, tableName string, columns string, values ...driver.Value) {
+	newTableName := tableName + "New"
+
 	mock.ExpectQuery(regexp.QuoteMeta("FROM information_schema.tables")).
 		WithArgs(tableName).
 		WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(0))
-	mock.ExpectExec(regexp.QuoteMeta("CREATE TABLE IF NOT EXISTS `" + tableName + "`")).
+	mock.ExpectExec(regexp.QuoteMeta("DROP TABLE IF EXISTS `" + newTableName + "`")).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta("CREATE TABLE IF NOT EXISTS `" + newTableName + "`")).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectBegin()
-	mock.ExpectPrepare(regexp.QuoteMeta("INSERT IGNORE INTO `" + tableName + "` (" + columns + ")")).
+	mock.ExpectPrepare(regexp.QuoteMeta("INSERT IGNORE INTO `" + newTableName + "` (" + columns + ")")).
 		ExpectExec().WithArgs(values...).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM `" + newTableName + "`")).
+		WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(1))
+	mock.ExpectExec(regexp.QuoteMeta("RENAME TABLE `" + newTableName + "` TO `" + tableName + "`")).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 }
 
 // MARK: Process Files

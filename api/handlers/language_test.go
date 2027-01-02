@@ -300,8 +300,9 @@ func TestGetLanguageData_UpdatedAtError(t *testing.T) {
 	assert.NotEmpty(t, resp.Data["nouns"])
 }
 
-// TestGetLanguageData_PartialFailure tests that a failure in one data type's table fetch is skipped while others succeed.
-func TestGetLanguageData_PartialFailure(t *testing.T) {
+// TestGetLanguageData_TableFailure tests that a failure in one data type's table fetch fails the whole request,
+// so that the apps don't replace their data with an incomplete download.
+func TestGetLanguageData_TableFailure(t *testing.T) {
 	router := setupLanguageDataTestRouter(t)
 	initLanguageValidator(t, []string{"en"})
 
@@ -325,20 +326,51 @@ func TestGetLanguageData_PartialFailure(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
-
-	var resp models.LanguageDataResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, "en", resp.Language)
-	assert.Contains(t, resp.Contract.Fields, "nouns")
-	assert.NotContains(t, resp.Contract.Fields, "verbs")
-	assert.Contains(t, resp.Data, "nouns")
-	assert.NotContains(t, resp.Data, "verbs")
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.JSONEq(t, `{"error": "Failed to fetch verbs data"}`, rec.Body.String())
 }
 
-// TestGetLanguageData_IncompleteTableData tests that missing schema or data keys in tableData do not cause panics.
-func TestGetLanguageData_IncompleteTableData(t *testing.T) {
+// TestGetLanguageData_UnavailableTableData tests that a data type without a schema or rows fails the whole request
+// rather than being returned as null or left out.
+func TestGetLanguageData_UnavailableTableData(t *testing.T) {
+	validSchema := map[string]string{"singular": "string"}
+
+	for _, tt := range []struct {
+		name      string
+		tableData map[string]any
+	}{
+		{"invalid schema type", map[string]any{"schema": "invalid-schema-type", "data": []any{map[string]any{"singular": "dog"}}}},
+		{"missing schema", map[string]any{"data": []any{map[string]any{"singular": "dog"}}}},
+		{"missing data", map[string]any{"schema": validSchema}},
+		{"nil data from an empty table", map[string]any{"schema": validSchema, "data": []map[string]any(nil)}},
+		{"empty data", map[string]any{"schema": validSchema, "data": []map[string]any{}}},
+		{"empty data list", map[string]any{"schema": validSchema, "data": []any{}}},
+		{"invalid data type", map[string]any{"schema": validSchema, "data": "invalid-data-type"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			router := setupLanguageDataTestRouter(t)
+			initLanguageValidator(t, []string{"en"})
+
+			stubLanguageData(
+				t,
+				func() ([]string, error) { return []string{"en"}, nil },
+				func(_ string) ([]string, error) { return []string{"nouns"}, nil },
+				func(_ string) (string, error) { return "2026-10-20", nil },
+				func(_, _ string) (map[string]any, error) { return tt.tableData, nil },
+			)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/data/en", nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.JSONEq(t, `{"error": "The nouns data is not available"}`, rec.Body.String())
+		})
+	}
+}
+
+// TestGetLanguageData_RealTableRows tests that rows in the type returned by the database are served.
+func TestGetLanguageData_RealTableRows(t *testing.T) {
 	router := setupLanguageDataTestRouter(t)
 	initLanguageValidator(t, []string{"en"})
 
@@ -348,7 +380,10 @@ func TestGetLanguageData_IncompleteTableData(t *testing.T) {
 		func(_ string) ([]string, error) { return []string{"nouns"}, nil },
 		func(_ string) (string, error) { return "2026-10-20", nil },
 		func(_, _ string) (map[string]any, error) {
-			return map[string]any{"schema": "invalid-schema-type"}, nil
+			return map[string]any{
+				"schema": map[string]string{"singular": "string"},
+				"data":   []map[string]any{{"singular": "dog"}},
+			}, nil
 		},
 	)
 
@@ -359,8 +394,7 @@ func TestGetLanguageData_IncompleteTableData(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var resp models.LanguageDataResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Empty(t, resp.Contract.Fields["nouns"])
-	assert.NotContains(t, resp.Data, "nouns")
+	assert.NotEmpty(t, resp.Data["nouns"])
 }
 
 // TestGetLanguageData_SanitizeLanguageCodeFails tests the defensive branch where sanitization fails during the loop.
@@ -385,12 +419,8 @@ func TestGetLanguageData_SanitizeLanguageCodeFails(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
-	require.Equal(t, http.StatusOK, rec.Code)
-	var resp models.LanguageDataResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, "en", resp.Language)
-	assert.Empty(t, resp.Contract.Fields["nouns"])
-	assert.Empty(t, resp.Data["nouns"])
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.JSONEq(t, `{"error": "Failed to fetch nouns data"}`, rec.Body.String())
 }
 
 // TestGetLanguageData_InvalidLanguageCode tests that invalid language code formats return 400 Bad Request.

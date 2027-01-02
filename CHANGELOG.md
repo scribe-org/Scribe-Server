@@ -16,6 +16,11 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
 - All production and development dependencies were updated.
 
+### 🐞 Bug Fixes
+
+- `/api/v1/data/{lang}` returns an error if any data type can't be read or has no data, instead of leaving it out or returning `null`, so that apps keep their current data rather than replacing it with an incomplete download ([#153](https://github.com/scribe-org/Scribe-Server/issues/153), [#155](https://github.com/scribe-org/Scribe-Server/issues/155)).
+- The migration fills a new table and then swaps it in with a single rename, so that the API keeps serving the current data while a table is replaced, and a table without rows no longer replaces the current one ([#153](https://github.com/scribe-org/Scribe-Server/issues/153), [#155](https://github.com/scribe-org/Scribe-Server/issues/155)).
+
 ## Scribe-Server v1.0.1
 
 ### ✨ Features
