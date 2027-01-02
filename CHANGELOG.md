@@ -16,6 +16,10 @@ Emojis for the following are chosen based on [gitmoji](https://gitmoji.dev/).
 
 - All production and development dependencies were updated.
 
+### 🐞 Bug Fixes
+
+- The example config uses `./packs` as the `fileSystem`, and `/packs` no longer serves or lists hidden files like `.DS_Store`.
+
 ## Scribe-Server v1.0.1
 
 ### ✨ Features

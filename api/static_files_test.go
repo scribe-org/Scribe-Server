@@ -52,6 +52,11 @@ func setupPacksDir(t *testing.T) string {
 	writeTestFile(t, filepath.Join(sqlite, "ENLanguageData.sqlite"), "en-data")
 	writeTestFile(t, filepath.Join(sqlite, "index.html"), "<h1>Scribe-Server packs</h1>")
 	writeTestFile(t, filepath.Join(sqlite, "notes.txt"), "notes")
+	writeTestFile(t, filepath.Join(sqlite, ".DS_Store"), outsideContent)
+	writeTestFile(t, filepath.Join(sqlite, ".hidden", "file.txt"), outsideContent)
+	writeTestFile(t, filepath.Join(root, "packs", ".env"), outsideContent)
+	writeTestFile(t, filepath.Join(root, "packs", ".git", "config"), outsideContent)
+	writeTestFile(t, filepath.Join(root, "packs", "sqlite.backup.20270101_061005", "ENLanguageData.sqlite"), "backup-en-data")
 	require.NoError(t, os.Mkdir(filepath.Join(sqlite, "Folder.sqlite"), 0o700))
 
 	require.NoError(t, os.Mkdir(filepath.Join(root, "outside-dir"), 0o700))
@@ -105,6 +110,55 @@ func TestSetupStaticFilesStartup(t *testing.T) {
 		for _, path := range []string{"/packs/", "/packs/sqlite/list", "/packs/sqlite/ENLanguageData.sqlite"} {
 			assert.Equal(t, http.StatusNotFound, get(router, path).Code, path)
 		}
+	})
+
+	t.Run("fatal error when the packs directory contains the config file", func(t *testing.T) {
+		root := setupPacksDir(t)
+		writeTestFile(t, filepath.Join(root, "config.yaml"), outsideContent)
+		replace(t, &configFileUsed, func() string { return filepath.Join(root, "config.yaml") })
+		var fatal string
+		replace(t, &fatalf, func(format string, v ...any) { fatal = fmt.Sprintf(format, v...) })
+
+		router := setupStaticTestRouter(t, root)
+
+		assert.Contains(t, fatal, "contains the config file")
+		rec := get(router, "/packs/config.yaml")
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.NotContains(t, rec.Body.String(), outsideContent)
+	})
+
+	t.Run("serves packs when the config file is outside of it", func(t *testing.T) {
+		root := setupPacksDir(t)
+		writeTestFile(t, filepath.Join(root, "config.yaml"), outsideContent)
+		replace(t, &configFileUsed, func() string { return filepath.Join(root, "config.yaml") })
+		replace(t, &fatalf, func(format string, v ...any) { t.Fatalf("unexpected fatal error: "+format, v...) })
+
+		router := setupStaticTestRouter(t, filepath.Join(root, "packs"))
+
+		assert.Equal(t, http.StatusOK, get(router, "/packs/sqlite/ENLanguageData.sqlite").Code)
+	})
+
+	t.Run("fatal error when the served directory is a parent of the config file", func(t *testing.T) {
+		for _, fileSystem := range []string{"/", filepath.Dir(t.TempDir())} {
+			replace(t, &configFileUsed, func() string { return filepath.Join(t.TempDir(), "config.yaml") })
+			var fatal string
+			replace(t, &fatalf, func(format string, v ...any) { fatal = fmt.Sprintf(format, v...) })
+
+			setupStaticTestRouter(t, fileSystem)
+
+			assert.Contains(t, fatal, "contains the config file", fileSystem)
+		}
+	})
+
+	t.Run("serves packs when the config file is in a directory with a similar name", func(t *testing.T) {
+		root := setupPacksDir(t)
+		writeTestFile(t, filepath.Join(root, "packs-config", "config.yaml"), outsideContent)
+		replace(t, &configFileUsed, func() string { return filepath.Join(root, "packs-config", "config.yaml") })
+		replace(t, &fatalf, func(format string, v ...any) { t.Fatalf("unexpected fatal error: "+format, v...) })
+
+		router := setupStaticTestRouter(t, filepath.Join(root, "packs"))
+
+		assert.Equal(t, http.StatusOK, get(router, "/packs/sqlite/ENLanguageData.sqlite").Code)
 	})
 
 	t.Run("uses ./packs by default", func(t *testing.T) {
@@ -253,6 +307,44 @@ func TestOtherPacksFiles(t *testing.T) {
 
 	t.Run("404 for a missing file", func(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, get(router, "/packs/sqlite/missing.txt").Code)
+	})
+
+	t.Run("serves the SQLite backup directories", func(t *testing.T) {
+		rec := get(router, "/packs/sqlite.backup.20270101_061005/ENLanguageData.sqlite")
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "backup-en-data", rec.Body.String())
+	})
+}
+
+// MARK: Hidden Files
+
+func TestHiddenFiles(t *testing.T) {
+	router := setupStaticTestRouter(t, filepath.Join(setupPacksDir(t), "packs"))
+
+	for _, path := range []string{
+		"/packs/.env",
+		"/packs/.git/config",
+		"/packs/sqlite/.DS_Store",
+		"/packs/sqlite/.hidden/",
+		"/packs/%2eenv",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := get(router, path)
+
+			assert.Equal(t, http.StatusNotFound, rec.Code)
+			assert.NotContains(t, rec.Body.String(), outsideContent)
+		})
+	}
+
+	t.Run("hidden files aren't shown in directory listings", func(t *testing.T) {
+		rec := get(router, "/packs/")
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Body.String(), `href="sqlite/"`)
+		assert.Contains(t, rec.Body.String(), `href="sqlite.backup.20270101_061005/"`)
+		assert.NotContains(t, rec.Body.String(), ".env")
+		assert.NotContains(t, rec.Body.String(), ".git")
 	})
 }
 
