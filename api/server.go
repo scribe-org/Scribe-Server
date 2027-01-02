@@ -29,6 +29,7 @@ var (
 	runServer             = func(r *gin.Engine, addr string) error { return r.Run(addr) }
 	resolveAbsPath        = filepath.Abs
 	fatalf                = log.Fatalf
+	configFileUsed        = viper.ConfigFileUsed
 )
 
 // HandleRequests sets up and starts the server.
@@ -133,6 +134,12 @@ func setupStaticFiles(r *gin.Engine) {
 		return
 	}
 
+	// The config file must never be inside the served directory.
+	if configFile := configFileUsed(); isInsideDir(configFile, absPath) {
+		fatalf("fileSystem %s contains the config file %s, so it would be served at /packs. Set fileSystem to the packs directory, e.g. \"./packs\"", absPath, configFile)
+		return
+	}
+
 	log.Printf("Serving files from: %s", absPath)
 	if _, err := os.Stat(absPath); os.IsNotExist(err) {
 		log.Printf("Warning: Directory %s does not exist, static file serving disabled", absPath)
@@ -143,12 +150,33 @@ func setupStaticFiles(r *gin.Engine) {
 	log.Printf("SQLite directory path: %s", sqlitePath)
 
 	// Single unified handler for all /packs/* routes.
-	r.GET("/packs/*filepath", func(c *gin.Context) {
+	r.GET("/packs/*filepath", packsHandler(absPath, sqlitePath))
+
+	faviconPath := filepath.Join("static", "favicon.ico")
+	if _, err := os.Stat(faviconPath); err == nil {
+		r.StaticFile("/favicon.ico", faviconPath)
+	}
+
+	logoPath := filepath.Join("static", "images", "ScribeServerLogoWhite.png")
+	if _, err := os.Stat(logoPath); err == nil {
+		r.StaticFile("/images/ScribeServerLogoWhite.png", logoPath)
+	}
+}
+
+// packsHandler serves the SQLite list, SQLite downloads and the other files in the packs directory.
+func packsHandler(absPath, sqlitePath string) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		path := c.Param("filepath")
 
 		// Prevent directory traversal, which would also show whether directories outside of packs exist.
 		if slices.Contains(strings.Split(path, "/"), "..") {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid path"})
+			return
+		}
+
+		// Hidden files and directories like .DS_Store are never served.
+		if isHiddenPath(path) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "File not found"})
 			return
 		}
 
@@ -197,19 +225,59 @@ func setupStaticFiles(r *gin.Engine) {
 			return
 		}
 
-		fs := http.FileServer(http.Dir(absPath))
+		fs := http.FileServer(hiddenFileSystem{http.Dir(absPath)})
 		http.StripPrefix("/packs/", fs).ServeHTTP(c.Writer, c.Request)
-	})
-
-	faviconPath := filepath.Join("static", "favicon.ico")
-	if _, err := os.Stat(faviconPath); err == nil {
-		r.StaticFile("/favicon.ico", faviconPath)
 	}
+}
 
-	logoPath := filepath.Join("static", "images", "ScribeServerLogoWhite.png")
-	if _, err := os.Stat(logoPath); err == nil {
-		r.StaticFile("/images/ScribeServerLogoWhite.png", logoPath)
+// isInsideDir returns whether the file is inside the directory or one of its subdirectories.
+func isInsideDir(file, dir string) bool {
+	if file == "" {
+		return false
 	}
+	absFile, err := resolveAbsPath(file)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dir, absFile)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// isHiddenPath returns whether any part of the path is a hidden file or directory.
+func isHiddenPath(path string) bool {
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// hiddenFileSystem leaves hidden files and directories out of directory listings.
+type hiddenFileSystem struct{ http.FileSystem }
+
+// hiddenFile is a file or directory whose listing leaves out hidden files and directories.
+type hiddenFile struct{ http.File }
+
+// Open opens the file so that its directory listing leaves out hidden files and directories.
+func (fsys hiddenFileSystem) Open(name string) (http.File, error) {
+	file, err := fsys.FileSystem.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return hiddenFile{file}, nil
+}
+
+// Readdir returns the files in the directory without the hidden ones.
+func (f hiddenFile) Readdir(count int) ([]os.FileInfo, error) {
+	files, err := f.File.Readdir(count)
+	visible := files[:0]
+	for _, file := range files {
+		if !strings.HasPrefix(file.Name(), ".") {
+			visible = append(visible, file)
+		}
+	}
+	return visible, err
 }
 
 // MARK: Server Startup
