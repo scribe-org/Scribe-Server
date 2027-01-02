@@ -131,30 +131,50 @@ func GetLanguageData(c *gin.Context) {
 	}
 
 	// For each data type, get schema and data.
+	// The apps replace their installed data with this response, so a data type that can't be served fails the request.
+	// Otherwise the apps would get incomplete data that looks like a successful download.
 	for _, dataType := range dataTypes {
 		// Sanitize inputs before constructing table name.
 		sanitizedLang := validators.SanitizeLanguageCode(lang)
 		if sanitizedLang == "" {
 			log.Printf("Failed to sanitize language code: %s", lang)
-			continue
+			HandleError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to fetch %s data", dataType))
+			return
 		}
 
 		tableData, err := getLanguageTableData(lang, dataType)
 		if err != nil {
 			log.Printf("Error fetching table data for %s/%s: %v", lang, dataType, err)
-			continue
+			HandleError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to fetch %s data", dataType))
+			return
 		}
 
-		// Add to response.
-		if schema, ok := tableData["schema"].(map[string]string); ok {
-			response.Contract.Fields[dataType] = schema
+		// A table without a schema or rows means that the data is broken, so it isn't served.
+		schema, hasSchema := tableData["schema"].(map[string]string)
+		data := tableData["data"]
+		if !hasSchema || !hasRows(data) {
+			log.Printf("The %s data for %s has no schema or no rows", dataType, lang)
+			HandleError(c, http.StatusInternalServerError, fmt.Sprintf("The %s data is not available", dataType))
+			return
 		}
-		if data, ok := tableData["data"]; ok {
-			response.Data[dataType] = data
-		}
+
+		response.Contract.Fields[dataType] = schema
+		response.Data[dataType] = data
 	}
 
 	HandleSuccess(c, response)
+}
+
+// hasRows returns whether the data of a table has at least one row.
+func hasRows(data any) bool {
+	switch rows := data.(type) {
+	case []map[string]any:
+		return len(rows) > 0
+	case []any:
+		return len(rows) > 0
+	default:
+		return false
+	}
 }
 
 // MARK: Language Version Info

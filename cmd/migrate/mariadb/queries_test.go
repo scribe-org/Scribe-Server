@@ -70,17 +70,20 @@ func setBatchSize(t *testing.T, size int) {
 
 const (
 	nounsTable  = "ENLanguageDataNounsScribe"
+	newTable    = "ENLanguageDataNounsScribeNew"
 	backupTable = "ENLanguageDataNounsScribeOld"
 )
 
 var (
 	tableExistsQuery = regexp.QuoteMeta("FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?")
-	createQuery      = regexp.QuoteMeta("CREATE TABLE IF NOT EXISTS `" + nounsTable + "`")
 	insertQuery      = regexp.QuoteMeta("INSERT IGNORE INTO `" + nounsTable + "` (`wdLexemeId`, `noun`) VALUES (?,?)")
-	dropNewQuery     = regexp.QuoteMeta("DROP TABLE IF EXISTS `" + nounsTable + "`")
+	createNewQuery   = regexp.QuoteMeta("CREATE TABLE IF NOT EXISTS `" + newTable + "`")
+	insertNewQuery   = regexp.QuoteMeta("INSERT IGNORE INTO `" + newTable + "` (`wdLexemeId`, `noun`) VALUES (?,?)")
+	countNewQuery    = regexp.QuoteMeta("SELECT COUNT(*) FROM `" + newTable + "`")
+	dropNewQuery     = regexp.QuoteMeta("DROP TABLE IF EXISTS `" + newTable + "`")
 	dropBackupQuery  = regexp.QuoteMeta("DROP TABLE IF EXISTS `" + backupTable + "`")
-	backupQuery      = regexp.QuoteMeta("RENAME TABLE `" + nounsTable + "` TO `" + backupTable + "`")
-	restoreQuery     = regexp.QuoteMeta("RENAME TABLE `" + backupTable + "` TO `" + nounsTable + "`")
+	renameNewQuery   = regexp.QuoteMeta("RENAME TABLE `" + newTable + "` TO `" + nounsTable + "`")
+	swapQuery        = regexp.QuoteMeta("RENAME TABLE `" + nounsTable + "` TO `" + backupTable + "`, `" + newTable + "` TO `" + nounsTable + "`")
 )
 
 // expectTableExists expects the check for whether the nouns table exists in MariaDB.
@@ -95,12 +98,6 @@ func expectTableExists(mock sqlmock.Sqlmock, exists bool) {
 		WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(count))
 }
 
-// expectBackup expects the existing nouns table to be renamed to the backup table.
-func expectBackup(mock sqlmock.Sqlmock) {
-	mock.ExpectExec(dropBackupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(backupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-}
-
 // expectCopy expects the two rows of the nouns table to be inserted in a transaction.
 func expectCopy(mock sqlmock.Sqlmock) {
 	mock.ExpectBegin()
@@ -108,6 +105,18 @@ func expectCopy(mock sqlmock.Sqlmock) {
 	insert.ExpectExec().WithArgs("L1", "Haus").WillReturnResult(sqlmock.NewResult(0, 1))
 	insert.ExpectExec().WithArgs("L2", "Baum").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
+}
+
+// expectNewTable expects a leftover new table to be dropped and the new table to be created and filled with the two rows.
+func expectNewTable(mock sqlmock.Sqlmock, rowCount int) {
+	mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(createNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	insert := mock.ExpectPrepare(insertNewQuery)
+	insert.ExpectExec().WithArgs("L1", "Haus").WillReturnResult(sqlmock.NewResult(0, 1))
+	insert.ExpectExec().WithArgs("L2", "Baum").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectQuery(countNewQuery).WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(rowCount))
 }
 
 // MARK: Table Naming
@@ -174,20 +183,20 @@ func TestMigrateTable(t *testing.T) {
 	t.Run("creates and fills a new table", func(t *testing.T) {
 		mariaDB, mock := newMockDB(t)
 		expectTableExists(mock, false)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		expectCopy(mock)
+		expectNewTable(mock, 2)
+		mock.ExpectExec(renameNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
 
 		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
 
 		require.NoError(t, err)
 	})
 
-	t.Run("replaces an existing table and drops its backup", func(t *testing.T) {
+	t.Run("replaces an existing table in a single rename and drops its backup", func(t *testing.T) {
 		mariaDB, mock := newMockDB(t)
 		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		expectCopy(mock)
+		expectNewTable(mock, 2)
+		mock.ExpectExec(dropBackupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(swapQuery).WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectExec(dropBackupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
 
 		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
@@ -198,14 +207,14 @@ func TestMigrateTable(t *testing.T) {
 	t.Run("succeeds when the backup can't be dropped", func(t *testing.T) {
 		mariaDB, mock := newMockDB(t)
 		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		expectCopy(mock)
+		expectNewTable(mock, 2)
+		mock.ExpectExec(dropBackupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(swapQuery).WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectExec(dropBackupQuery).WillReturnError(errors.New("connection lost"))
 
 		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
 
-		// Note: The new data was migrated, so the leftover backup is only logged.
+		// Note: The new data is served, so the leftover backup is only logged.
 		require.NoError(t, err)
 	})
 
@@ -229,90 +238,130 @@ func TestMigrateTable(t *testing.T) {
 		assert.EqualError(t, err, "failed to check table existence: connection lost")
 	})
 
-	t.Run("error when the existing table can't be backed up", func(t *testing.T) {
+	t.Run("error when a leftover new table can't be dropped", func(t *testing.T) {
 		mariaDB, mock := newMockDB(t)
 		expectTableExists(mock, true)
+		mock.ExpectExec(dropNewQuery).WillReturnError(errors.New("permission denied"))
+
+		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "failed to drop the leftover new table: permission denied")
+	})
+
+	// Note: In the tests below, the current table is never renamed, so it's still served.
+
+	t.Run("keeps the current table when the new table can't be created", func(t *testing.T) {
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(createNewQuery).WillReturnError(errors.New("permission denied"))
+
+		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "failed to create table: permission denied")
+	})
+
+	t.Run("keeps the current table when the data can't be migrated", func(t *testing.T) {
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(createNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectBegin().WillReturnError(errors.New("connection lost"))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "failed to migrate data: failed to start transaction: connection lost")
+	})
+
+	t.Run("keeps the current table when the new data has no rows", func(t *testing.T) {
+		sqlite := newSQLiteDB(t, "CREATE TABLE nouns (wdLexemeId TEXT, noun TEXT)")
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(createNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectBegin()
+		mock.ExpectPrepare(insertNewQuery)
+		mock.ExpectCommit()
+		mock.ExpectQuery(countNewQuery).WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(0))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := MigrateTable(sqlite, mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "the new data for nouns has no rows, so the current table was kept")
+	})
+
+	t.Run("doesn't create a table when the new data has no rows", func(t *testing.T) {
+		sqlite := newSQLiteDB(t, "CREATE TABLE nouns (wdLexemeId TEXT, noun TEXT)")
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, false)
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(createNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectBegin()
+		mock.ExpectPrepare(insertNewQuery)
+		mock.ExpectCommit()
+		mock.ExpectQuery(countNewQuery).WillReturnRows(sqlmock.NewRows([]string{"COUNT(*)"}).AddRow(0))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := MigrateTable(sqlite, mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "the new data for nouns has no rows, so the current table was kept")
+	})
+
+	t.Run("keeps the current table when the rows of the new table can't be counted", func(t *testing.T) {
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(createNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectBegin()
+		insert := mock.ExpectPrepare(insertNewQuery)
+		insert.ExpectExec().WithArgs("L1", "Haus").WillReturnResult(sqlmock.NewResult(0, 1))
+		insert.ExpectExec().WithArgs("L2", "Baum").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+		mock.ExpectQuery(countNewQuery).WillReturnError(errors.New("connection lost"))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "failed to count the rows of the new table: connection lost")
+	})
+
+	t.Run("keeps the current table when a leftover backup can't be dropped", func(t *testing.T) {
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		expectNewTable(mock, 2)
+		mock.ExpectExec(dropBackupQuery).WillReturnError(errors.New("permission denied"))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
+
+		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
+
+		assert.EqualError(t, err, "failed to drop the leftover backup table: permission denied")
+	})
+
+	t.Run("keeps the current table when the tables can't be renamed", func(t *testing.T) {
+		mariaDB, mock := newMockDB(t)
+		expectTableExists(mock, true)
+		expectNewTable(mock, 2)
 		mock.ExpectExec(dropBackupQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(backupQuery).WillReturnError(errors.New("permission denied"))
+		mock.ExpectExec(swapQuery).WillReturnError(errors.New("lock wait timeout"))
+		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
 
 		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
 
-		assert.EqualError(t, err, "failed to rename existing table: permission denied")
+		assert.EqualError(t, err, "failed to replace the table: lock wait timeout")
 	})
 
-	t.Run("error when a new table can't be created", func(t *testing.T) {
+	t.Run("returns the original error when the new table can't be dropped afterwards", func(t *testing.T) {
 		mariaDB, mock := newMockDB(t)
 		expectTableExists(mock, false)
-		mock.ExpectExec(createQuery).WillReturnError(errors.New("permission denied"))
+		expectNewTable(mock, 2)
+		mock.ExpectExec(renameNewQuery).WillReturnError(errors.New("lock wait timeout"))
+		mock.ExpectExec(dropNewQuery).WillReturnError(errors.New("connection lost"))
 
 		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
 
-		assert.EqualError(t, err, "failed to create table: permission denied")
-	})
-
-	t.Run("restores the backup when the table can't be created", func(t *testing.T) {
-		mariaDB, mock := newMockDB(t)
-		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnError(errors.New("permission denied"))
-		mock.ExpectExec(restoreQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-
-		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
-
-		assert.EqualError(t, err, "failed to create table: permission denied")
-	})
-
-	t.Run("error when the backup can't be restored after the table can't be created", func(t *testing.T) {
-		mariaDB, mock := newMockDB(t)
-		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnError(errors.New("permission denied"))
-		mock.ExpectExec(restoreQuery).WillReturnError(errors.New("connection lost"))
-
-		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
-
-		assert.EqualError(t, err, "failed to create table and restore backup: "+
-			"original error: permission denied, restore error: connection lost")
-	})
-
-	t.Run("error when the data of a new table can't be migrated", func(t *testing.T) {
-		mariaDB, mock := newMockDB(t)
-		expectTableExists(mock, false)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectBegin().WillReturnError(errors.New("connection lost"))
-
-		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
-
-		assert.EqualError(t, err, "failed to migrate data: failed to start transaction: connection lost")
-	})
-
-	t.Run("restores the backup when the data can't be migrated", func(t *testing.T) {
-		mariaDB, mock := newMockDB(t)
-		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectBegin().WillReturnError(errors.New("connection lost"))
-		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(restoreQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-
-		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
-
-		assert.EqualError(t, err, "failed to migrate data: failed to start transaction: connection lost")
-	})
-
-	t.Run("error when the backup can't be restored after the data can't be migrated", func(t *testing.T) {
-		mariaDB, mock := newMockDB(t)
-		expectTableExists(mock, true)
-		expectBackup(mock)
-		mock.ExpectExec(createQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectBegin().WillReturnError(errors.New("connection lost"))
-		mock.ExpectExec(dropNewQuery).WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(restoreQuery).WillReturnError(errors.New("table exists"))
-
-		err := MigrateTable(newNounsDB(t), mariaDB, "ENLanguageData", "nouns")
-
-		assert.EqualError(t, err, "failed to migrate data and restore backup: "+
-			"original error: failed to start transaction: connection lost, restore error: table exists")
+		// Note: The new table isn't served, so the failed clean up is only logged.
+		assert.EqualError(t, err, "failed to replace the table: lock wait timeout")
 	})
 }
 

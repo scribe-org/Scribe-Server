@@ -69,55 +69,39 @@ func MigrateTable(sqlite *sql.DB, mariaDB *sql.DB, langCode, tableName string) e
 	}
 
 	// Generate table names.
+	// The new data is added to a new table, so that the API keeps serving the current table until the new one is complete.
 	mariaTableName := generateMariaTableName(langCode, tableName)
+	newTableName := mariaTableName + "New"
 	backupTableName := mariaTableName + "Old"
 
-	// Check if table exists and rename it to backup.
 	exists, err := tableExists(mariaDB, mariaTableName)
 	if err != nil {
 		return fmt.Errorf("failed to check table existence: %v", err)
 	}
 
-	if exists {
-		// Drop old backup table if it exists.
-		_, _ = mariaDB.Exec(fmt.Sprintf("DROP TABLE IF EXISTS `%s`", backupTableName))
-
-		// Rename existing table to backup.
-		if _, err := mariaDB.Exec(fmt.Sprintf("RENAME TABLE `%s` TO `%s`", mariaTableName, backupTableName)); err != nil {
-			return fmt.Errorf("failed to rename existing table: %v", err)
-		}
-		log.Printf("Existing table renamed to %s", backupTableName)
+	// Drop a new table that was left by a migration that didn't finish.
+	if err := dropTable(mariaDB, newTableName); err != nil {
+		return fmt.Errorf("failed to drop the leftover new table: %v", err)
 	}
 
-	// Create new table.
-	createSQL := schema.GenerateCreateTableSQL(mariaTableName, tableSchema)
+	createSQL := schema.GenerateCreateTableSQL(newTableName, tableSchema)
 	if _, err := mariaDB.Exec(createSQL); err != nil {
-		// If creation fails and we had a backup, restore it.
-		if exists {
-			if _, restoreErr := mariaDB.Exec(fmt.Sprintf("RENAME TABLE `%s` TO `%s`", backupTableName, mariaTableName)); restoreErr != nil {
-				return fmt.Errorf("failed to create table and restore backup: original error: %v, restore error: %v", err, restoreErr)
-			}
-		}
 		return fmt.Errorf("failed to create table: %v", err)
 	}
 
-	// Perform the data migration.
-	if err := performDataMigration(sqlite, mariaDB, tableSchema, tableName, mariaTableName); err != nil {
-		// If migration fails and we had a backup, restore it.
-		if exists {
-			// Clean up the failed new table.
-			_, _ = mariaDB.Exec(fmt.Sprintf("DROP TABLE IF EXISTS `%s`", mariaTableName))
-
-			if _, restoreErr := mariaDB.Exec(fmt.Sprintf("RENAME TABLE `%s` TO `%s`", backupTableName, mariaTableName)); restoreErr != nil {
-				return fmt.Errorf("failed to migrate data and restore backup: original error: %v, restore error: %v", err, restoreErr)
-			}
-		}
-		return fmt.Errorf("failed to migrate data: %v", err)
+	if err := fillNewTable(sqlite, mariaDB, tableSchema, tableName, newTableName); err != nil {
+		cleanUpNewTable(mariaDB, newTableName)
+		return err
 	}
 
-	// If everything succeeded, drop the backup table.
+	if err := replaceTable(mariaDB, mariaTableName, newTableName, backupTableName, exists); err != nil {
+		cleanUpNewTable(mariaDB, newTableName)
+		return err
+	}
+
+	// The new table is now served, so the previous data is no longer needed.
 	if exists {
-		if _, err := mariaDB.Exec(fmt.Sprintf("DROP TABLE IF EXISTS `%s`", backupTableName)); err != nil {
+		if err := dropTable(mariaDB, backupTableName); err != nil {
 			log.Printf("Warning: Failed to drop backup table %s: %v", backupTableName, err)
 		} else {
 			log.Printf("Backup table %s dropped successfully", backupTableName)
@@ -125,6 +109,55 @@ func MigrateTable(sqlite *sql.DB, mariaDB *sql.DB, langCode, tableName string) e
 	}
 
 	return nil
+}
+
+// fillNewTable copies the data to the new table and checks that it has rows.
+func fillNewTable(sqlite *sql.DB, mariaDB *sql.DB, tableSchema *types.TableSchema, srcTable, newTableName string) error {
+	if err := performDataMigration(sqlite, mariaDB, tableSchema, srcTable, newTableName); err != nil {
+		return fmt.Errorf("failed to migrate data: %v", err)
+	}
+
+	// A table without rows means that the data is broken, so it shouldn't replace the current table.
+	var rowCount int
+	if err := mariaDB.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM `%s`", newTableName)).Scan(&rowCount); err != nil {
+		return fmt.Errorf("failed to count the rows of the new table: %v", err)
+	}
+	if rowCount == 0 {
+		return fmt.Errorf("the new data for %s has no rows, so the current table was kept", srcTable)
+	}
+
+	return nil
+}
+
+// replaceTable makes the new table the one that's served.
+// RENAME TABLE renames all of its tables at once, so the API always serves either the current or the new table.
+func replaceTable(mariaDB *sql.DB, mariaTableName, newTableName, backupTableName string, exists bool) error {
+	rename := fmt.Sprintf("RENAME TABLE `%s` TO `%s`", newTableName, mariaTableName)
+	if exists {
+		// Drop a backup table that was left by a migration that didn't finish.
+		if err := dropTable(mariaDB, backupTableName); err != nil {
+			return fmt.Errorf("failed to drop the leftover backup table: %v", err)
+		}
+		rename = fmt.Sprintf("RENAME TABLE `%s` TO `%s`, `%s` TO `%s`", mariaTableName, backupTableName, newTableName, mariaTableName)
+	}
+
+	if _, err := mariaDB.Exec(rename); err != nil {
+		return fmt.Errorf("failed to replace the table: %v", err)
+	}
+	return nil
+}
+
+// cleanUpNewTable drops a new table that won't be served, as the current table was kept.
+func cleanUpNewTable(mariaDB *sql.DB, newTableName string) {
+	if err := dropTable(mariaDB, newTableName); err != nil {
+		log.Printf("Warning: Failed to drop new table %s: %v", newTableName, err)
+	}
+}
+
+// dropTable drops a table if it exists.
+func dropTable(mariaDB *sql.DB, tableName string) error {
+	_, err := mariaDB.Exec(fmt.Sprintf("DROP TABLE IF EXISTS `%s`", tableName))
+	return err
 }
 
 // MARK: Table Check
